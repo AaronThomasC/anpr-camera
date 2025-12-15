@@ -1,0 +1,140 @@
+<!-- templates/index.html -->
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Live Vehicle Number Scanner</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { font-family: Arial, sans-serif; margin: 16px; background: #f4f4f4; }
+    .card { max-width: 480px; margin: 0 auto; padding: 16px; background: #fff; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.15); }
+    h2 { margin-top: 0; }
+    video, canvas { width: 100%; max-height: 260px; background: #000; border-radius: 8px; }
+    .controls { margin-top: 12px; display:flex; gap:8px; justify-content:center; }
+    button { padding:8px 16px; font-size:15px; border-radius:6px; border:none; cursor:pointer; }
+    button.start { background:#007bff; color:#fff; }
+    button.capture { background:#28a745; color:#fff; }
+    button.stop { background:#dc3545; color:#fff; }
+    .status { margin-top:10px; font-size:13px; color:#555; }
+    .output { margin-top:16px; padding:12px; background:#f3f3f3; border-radius:6px; }
+    .plate { font-size:20px; font-weight:bold; margin-top:4px; }
+    .raw { font-size:13px; color:#666; margin-top:4px; word-wrap: break-word; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Live Vehicle Number Scanner</h2>
+    <p>Point your camera at a vehicle number. Tap <strong>Capture</strong> to take a photo and scan it.</p>
+
+    <video id="video" autoplay playsinline></video>
+    <canvas id="canvas" style="display:none;"></canvas>
+
+    <div class="controls">
+      <button id="startBtn" class="start">Start Camera</button>
+      <button id="captureBtn" class="capture" disabled>Capture</button>
+      <button id="stopBtn" class="stop" disabled>Stop</button>
+    </div>
+
+    <div class="status" id="status">Status: idle</div>
+
+    <div class="output">
+      <div><strong>Detected plate:</strong></div>
+      <div class="plate" id="plate">–</div>
+      <div><strong>Raw OCR:</strong></div>
+      <div class="raw" id="raw">–</div>
+      <div><strong>DB:</strong></div>
+      <div class="raw" id="dbinfo">–</div>
+    </div>
+  </div>
+
+<script>
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const statusEl = document.getElementById('status');
+  const plateEl = document.getElementById('plate');
+  const rawEl = document.getElementById('raw');
+  const dbEl = document.getElementById('dbinfo');
+
+  const startBtn = document.getElementById('startBtn');
+  const captureBtn = document.getElementById('captureBtn');
+  const stopBtn = document.getElementById('stopBtn');
+
+  let stream = null;
+
+  async function startCamera(){
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio:false
+      });
+      video.srcObject = stream;
+      statusEl.textContent = "Status: camera started. Tap Capture when plate is in frame.";
+      captureBtn.disabled = false;
+      stopBtn.disabled = false;
+      startBtn.disabled = true;
+    }catch(e){
+      console.error(e);
+      statusEl.textContent = "Status: failed to access camera. Check permissions.";
+    }
+  }
+
+  function stopCamera(){
+    if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; }
+    video.srcObject = null;
+    statusEl.textContent = "Status: stopped.";
+    startBtn.disabled = false;
+    captureBtn.disabled = true;
+    stopBtn.disabled = true;
+  }
+
+  async function captureAndSend(){
+    if(!stream) return;
+    statusEl.textContent = "Status: capturing...";
+    const w = video.videoWidth, h = video.videoHeight;
+    if(!w || !h){ statusEl.textContent = "Status: camera not ready."; return; }
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, w, h);
+    canvas.toBlob(async (blob) => {
+      if(!blob) { statusEl.textContent = "Status: capture failed."; return; }
+      const form = new FormData();
+      form.append('image', blob, 'capture.jpg');
+
+      try{
+        statusEl.textContent = "Status: scanning...";
+        const res = await fetch('/api/scan', { method:'POST', body: form });
+        const data = await res.json();
+        if(data.error){
+          statusEl.textContent = "Status: server error: " + data.error;
+          plateEl.textContent = "–"; rawEl.textContent = "–"; dbEl.textContent = "DB: error";
+        } else if (data.db_status === "invalid_plate"){
+          statusEl.textContent = "Status: Not a valid Indian number plate. Photo not saved.";
+          plateEl.textContent = "–";
+          rawEl.textContent = "Raw OCR: " + (data.raw || "–");
+          dbEl.textContent = "DB: invalid_plate";
+        } else if (data.db_status === "db_error"){
+          statusEl.textContent = "Status: saved locally but DB error.";
+          plateEl.textContent = data.plate || "–";
+          rawEl.textContent = "Raw OCR: " + (data.raw || "–");
+          dbEl.textContent = "DB: error";
+        } else {
+          statusEl.textContent = "Status: captured & saved.";
+          plateEl.textContent = data.plate || "–";
+          rawEl.textContent = "Raw OCR: " + (data.raw || "–");
+          dbEl.textContent = "DB: ok (id " + (data.db_id || "–") + ")";
+        }
+      }catch(err){
+        console.error(err);
+        statusEl.textContent = "Status: error talking to server.";
+      }
+    }, 'image/jpeg', 0.9);
+  }
+
+  startBtn.addEventListener('click', startCamera);
+  captureBtn.addEventListener('click', captureAndSend);
+  stopBtn.addEventListener('click', stopCamera);
+
+  window.addEventListener('beforeunload', () => { if(stream) stream.getTracks().forEach(t=>t.stop()); });
+</script>
+</body>
+</html>

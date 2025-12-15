@@ -1,0 +1,22 @@
+# Virtual environment
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Uploaded images
+uploads/
+
+# Certificates / keys
+*.pem
+*.cer
+
+# Environment variables
+.env
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
